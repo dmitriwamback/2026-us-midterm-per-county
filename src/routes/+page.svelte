@@ -2,17 +2,19 @@
     import { onMount } from 'svelte'
     import { select } from 'd3-selection'
     import { drag } from 'd3-drag'
+    import { geoArea, geoBounds, geoCentroid, geoContains } from 'd3-geo'
     import { width, height, path, loadRegions, getRegionName, getRegionCode, getRegionCountry, getRegionColor, setProjection, getDefaultProjection, getRegionProjection } from '#lib/map.ts'
 
     let regions    = $state([])
     let selected   = $state.raw(null)
+    let countiesByState = $state.raw(new Map())
+    let countyError = $state(null)
     let mapVersion = $state(0)
     let loading    = $state(true)
     let error      = $state(null)
 
     let { rotation, scale } = getDefaultProjection()
     let animationFrame
-
     function redraw() {
         setProjection(rotation, scale)
         mapVersion++
@@ -24,7 +26,6 @@
             .clickDistance(4)
             .on('drag', e => {
                 cancelAnimationFrame(animationFrame)
-
                 const degrees = 60 / scale
                 const lat = rotation[1] - e.dy * degrees
                 rotation = [rotation[0] + e.dx * degrees, Math.max(-90, Math.min(90, lat))]
@@ -60,6 +61,7 @@
         const startScale = scale
         const startTime = performance.now()
 
+        // turn the short way around the globe
         const turn = ((target.rotation[0] - startRotation[0]) % 360 + 540) % 360 - 180
         const tilt = target.rotation[1] - startRotation[1]
 
@@ -90,11 +92,62 @@
         }
     }
 
+    function rewind(feature) {
+        const fix = polygon =>
+            geoArea({ type: 'Polygon', coordinates: polygon }) > 2 * Math.PI
+                ? polygon.map(ring => [...ring].reverse())
+                : polygon
+
+        const { type, coordinates } = feature.geometry
+        return {
+            ...feature,
+            geometry: { type, coordinates: type === 'Polygon' ? fix(coordinates) : coordinates.map(fix) }
+        }
+    }
+
+    async function loadCounties() {
+        const response = await fetch('/counties.geojson')
+        if (!response.ok) throw new Error(`counties.geojson: ${response.status}`)
+        const data = await response.json()
+
+        return data.features
+            .filter(f => f.geometry)
+            .map(f => {
+                const feature = rewind(f)
+                return { feature, centre: geoCentroid(feature) }
+            })
+    }
+
+    function groupByState(states, allCounties) {
+        return new Map(states.map(state => {
+            const [[west, south], [east, north]] = geoBounds(state)
+
+            const inBox = ([lon, lat]) =>
+                lat >= south && lat <= north &&
+                (west <= east ? lon >= west && lon <= east : lon >= west || lon <= east)
+
+            const inside = allCounties
+                .filter(c => inBox(c.centre) && geoContains(state, c.centre))
+                .map(c => c.feature)
+
+            return [state, inside]
+        }))
+    }
+
+    let stateCounties = $derived(countiesByState.get(selected) ?? [])
+
+    const countyName = county => county.properties?.NAME ?? county.properties?.name ?? 'County'
+
     onMount(() => {
-        loadRegions()
+        const statesLoaded = loadRegions()
             .then(all => regions = all.filter(r => getRegionCountry(r) === 'USA'))
             .catch(err => error = err.message)
             .finally(() => loading = false)
+
+        // load and sort every county in the background, before anything is clicked
+        Promise.all([statesLoaded, loadCounties()])
+            .then(([, counties]) => countiesByState = groupByState(regions, counties))
+            .catch(err => countyError = err.message)
 
         return () => cancelAnimationFrame(animationFrame)
     })
@@ -109,17 +162,25 @@
         {:else}
             <svg use:rotatable viewBox={`0 0 ${width} ${height}`}>
                 {#each regions as region}
-                    <path
-                        d={(mapVersion, path(region))}
-                        fill={getRegionColor(region, selected)}
-                        class:selected={region === selected}
-                        role="button"
-                        tabindex="0"
-                        aria-label={getRegionName(region)}
-                        onclick={() => selectRegion(region)}
-                        onkeydown={e => handleKey(e, region)}
-                    >
-                        <title>{getRegionName(region)}</title>
+                    {#if region !== selected || stateCounties.length === 0}
+                        <path
+                            d={(mapVersion, path(region))}
+                            fill={getRegionColor(region, selected)}
+                            class:selected={region === selected}
+                            role="button"
+                            tabindex="0"
+                            aria-label={getRegionName(region)}
+                            onclick={() => selectRegion(region)}
+                            onkeydown={e => handleKey(e, region)}
+                        >
+                            <title>{getRegionName(region)}</title>
+                        </path>
+                    {/if}
+                {/each}
+
+                {#each stateCounties as county}
+                    <path class="county" d={(mapVersion, path(county))}>
+                        <title>{countyName(county)}</title>
                     </path>
                 {/each}
             </svg>
@@ -130,6 +191,13 @@
         {#if selected}
             <h1>{getRegionName(selected)}</h1>
             <p>{getRegionCode(selected)}, United States</p>
+            {#if countyError}
+                <p>Counties didn’t load: {countyError}</p>
+            {:else if countiesByState.size === 0}
+                <p>Loading counties…</p>
+            {:else}
+                <p>{stateCounties.length} counties</p>
+            {/if}
             <button onclick={() => selectRegion(selected)}>Show all states</button>
         {:else}
             <h1>United States</h1>
@@ -185,6 +253,12 @@
     path:focus-visible {
         stroke: #17303f;
         stroke-width: 2;
+    }
+
+    path.county {
+        fill: #a9bfcc;
+        stroke-width: 0.75;
+        cursor: default;
     }
 
     .sidebar {
