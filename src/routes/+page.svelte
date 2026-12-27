@@ -1,5 +1,7 @@
 <script>
     import { onMount } from 'svelte'
+    import { select } from 'd3-selection'
+    import { drag } from 'd3-drag'
     import { width, height, path, loadRegions, getRegionName, getRegionCode, getRegionCountry, getRegionColor, setProjection, getDefaultProjection, getRegionProjection } from '#lib/map.ts'
 
     let regions    = $state([])
@@ -11,6 +13,46 @@
     let { rotation, scale } = getDefaultProjection()
     let animationFrame
 
+    function redraw() {
+        setProjection(rotation, scale)
+        mapVersion++
+    }
+
+    function rotatable(svg) {
+        const spin = drag()
+            .container(() => svg)
+            .clickDistance(4)
+            .on('drag', e => {
+                cancelAnimationFrame(animationFrame)
+
+                const degrees = 60 / scale
+                const lat = rotation[1] - e.dy * degrees
+                rotation = [rotation[0] + e.dx * degrees, Math.max(-90, Math.min(90, lat))]
+                redraw()
+            })
+
+        function wheel(e) {
+            e.preventDefault()
+            cancelAnimationFrame(animationFrame)
+            scale = Math.max(200, Math.min(5000, scale * Math.exp(-e.deltaY * 0.001)))
+            redraw()
+        }
+
+        select(svg).call(spin)
+        svg.addEventListener('wheel', wheel, { passive: false })
+
+        return {
+            destroy() {
+                select(svg).on('.drag', null)
+                svg.removeEventListener('wheel', wheel)
+            }
+        }
+    }
+
+    function resetView() {
+        animateTo(getDefaultProjection())
+    }
+
     function animateTo(target) {
         cancelAnimationFrame(animationFrame)
 
@@ -18,15 +60,17 @@
         const startScale = scale
         const startTime = performance.now()
 
+        const turn = ((target.rotation[0] - startRotation[0]) % 360 + 540) % 360 - 180
+        const tilt = target.rotation[1] - startRotation[1]
+
         function animate(time) {
             let t = Math.min((time - startTime) / 600, 1)
             t = t * t * (3 - 2 * t)
 
-            rotation = startRotation.map((v, i) => v + (target.rotation[i] - v) * t)
+            rotation = [startRotation[0] + turn * t, startRotation[1] + tilt * t]
             scale = startScale + (target.scale - startScale) * t
 
-            setProjection(rotation, scale)
-            mapVersion++
+            redraw()
 
             if (t < 1) animationFrame = requestAnimationFrame(animate)
         }
@@ -63,7 +107,7 @@
         {:else if error}
             <p class="message">The map didn’t load: {error}</p>
         {:else}
-            <svg viewBox={`0 0 ${width} ${height}`}>
+            <svg use:rotatable viewBox={`0 0 ${width} ${height}`}>
                 {#each regions as region}
                     <path
                         d={(mapVersion, path(region))}
@@ -89,7 +133,8 @@
             <button onclick={() => selectRegion(selected)}>Show all states</button>
         {:else}
             <h1>United States</h1>
-            <p>Select a state to zoom in.</p>
+            <p>Select a state to zoom in. Drag to rotate the globe, scroll to zoom.</p>
+            <button onclick={resetView}>Reset view</button>
         {/if}
     </aside>
 </div>
@@ -115,6 +160,12 @@
         display: block;
         width: 100%;
         height: auto;
+        cursor: grab;
+        touch-action: none;
+    }
+
+    svg:active {
+        cursor: grabbing;
     }
 
     path {
