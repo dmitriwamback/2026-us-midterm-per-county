@@ -5,6 +5,11 @@
 
 <img width="1207" height="860" alt="Screenshot 2026-12-27 at 11 32 51 AM" src="https://github.com/user-attachments/assets/0a9e83fc-d47a-4287-85ac-0a829558f77d" />
 
+
+### Sample Senate Election Data over Georgia
+
+<img width="1508" height="863" alt="Screenshot 2026-12-27 at 5 37 14 PM" src="https://github.com/user-attachments/assets/1999ec26-b2af-4dc1-b9b7-f899ef001fe4" />
+
 ### Overview of States participating in either the Senate or Gubernatorial Elections
 
 | State | Senate | Governor |
