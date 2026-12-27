@@ -9,7 +9,7 @@
 
 | State | Senate | Governor |
 | --- | --- | --- |
-| Alabama | ✕ | ✓ |
+| Alabama | ✓ | ✓ |
 | Alaska | ✓ | ✓ |
 | Arizona | ✕ | ✓ |
 | Arkansas | ✓ | ✓ |
